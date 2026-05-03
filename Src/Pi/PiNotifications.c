@@ -26,8 +26,12 @@
 */
 
 #include "ArchNotifications.h"
+#include "Crc32Calc.h"
+#include "ziphelper.h"
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
+#include <stdint.h>
 
 extern char *msxScreen;
 extern int msxScreenPitch;
@@ -45,7 +49,9 @@ void* archScreenCapture(ScreenCaptureType type, int* bitmapSize, int onlyBmp) {
 	char str[255];
 	if (msxScreen != NULL)
 	{
-		data = ScreenShotPng(msxScreen, msxScreenPitch, msxScreenPitch, height, &size);
+		int captureWidth = msxScreenPitch > 0 ? msxScreenPitch : 544;
+		int captureHeight = height > 0 ? height : 480;
+		data = ScreenShotPng(msxScreen, captureWidth, captureWidth, captureHeight, &size);
 	}
 	if (data != NULL)
 	{
@@ -81,7 +87,6 @@ void archWindowEndMove() {}
 void archVideoCaptureSave() {}
 
 typedef unsigned char BYTE;
-typedef long DWORD;
 typedef unsigned int UInt32;
 
 // =======================================================================================================================
@@ -94,8 +99,8 @@ typedef unsigned int UInt32;
 #endif
 
 typedef struct PNGHeader {
-    DWORD dwWidth;
-    DWORD dwHeight;
+    uint32_t dwWidth;
+    uint32_t dwHeight;
     BYTE  bBitDepth;
     BYTE  bColourType;
     BYTE  bCompressionType;
@@ -141,12 +146,14 @@ int pngAddChunk(BYTE* dest, int type, const void* data, int length)
 {
     UInt32 crc;
 
-    *(DWORD*)(dest + 0) = ntohul(length);
-    *(DWORD*)(dest + 4) = ntohul(type);
-    memcpy(dest + 8, data, length);
+    *(uint32_t*)(dest + 0) = ntohul(length);
+    *(uint32_t*)(dest + 4) = ntohul(type);
+    if (length > 0) {
+        memcpy(dest + 8, data, length);
+    }
 
     crc = calcCrc32(dest + 4, length + 4);
-    *(DWORD*)(dest + 8 + length) = ntohul(crc);
+    *(uint32_t*)(dest + 8 + length) = ntohul(crc);
 
 
     return length + 12;
@@ -154,7 +161,7 @@ int pngAddChunk(BYTE* dest, int type, const void* data, int length)
 
 void* ScreenShotPng(void* src, int srcPitch, int width, int height, int* bitmapSize)
 {
-    int   compressedSize;
+    unsigned long compressedSize;
     BYTE* compressedData;
     int   pngSize;
     BYTE* pngData;
@@ -163,8 +170,6 @@ void* ScreenShotPng(void* src, int srcPitch, int width, int height, int* bitmapS
     int w;
     int h;
     int rawSize = (3 * width + 1) * height;
-	if (width > 272)
-		rawSize *= 2;
     BYTE* rawData = (BYTE*)malloc(rawSize);
     BYTE* dstPtr = rawData;
     printf("width=%d, height=%d\n", width, height);
@@ -185,7 +190,7 @@ void* ScreenShotPng(void* src, int srcPitch, int width, int height, int* bitmapS
         return NULL;
     }
 
-    pngData = malloc(compressedSize + 200);
+    pngData = malloc((int)compressedSize + 200);
     
     hdr.dwWidth          = ntohul(width);
     hdr.dwHeight         = ntohul(height);

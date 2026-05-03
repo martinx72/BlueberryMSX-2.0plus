@@ -6,4 +6,5 @@ int msxreadio(unsigned short addr);
 void msxwriteio(unsigned short addr, unsigned char byte);
 int msxinit();
 int msxclose();
+void frontled(unsigned char byte);
 #endif

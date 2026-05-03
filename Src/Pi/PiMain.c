@@ -27,6 +27,10 @@
 
 #include <stdlib.h>
 #include <stdio.h>
+#include <execinfo.h>
+#include <signal.h>
+#include <string.h>
+#include <unistd.h>
 #include <SDL.h>
 
 //#ifdef RASPI_GPIO
@@ -58,12 +62,19 @@
 #include "PiShortcuts.h"
 #include "PiVideo.h"
 #include "PiUdev.h"
+#include "PiInput.h"
+#include "PiMouse.h"
 #include "InputEvent.h"
+#ifdef RPMC_FRONTLED
+#include "MsxBusPi.h"
+#endif
 
 #define EVENT_UPDATE_DISPLAY 2
 
 static void setDefaultPaths(const char* rootDir);
 static void handleEvent(SDL_Event* event);
+static void installCrashHandler(void);
+static void crashHandler(int signalNumber);
 
 Video *video;
 Properties *properties;
@@ -78,6 +89,31 @@ static void *dpyUpdateAckEvent = NULL;
 
 #define JOYSTICK_COUNT 2
 static SDL_Joystick *joysticks[JOYSTICK_COUNT];
+
+static void installCrashHandler(void)
+{
+	struct sigaction action;
+
+	memset(&action, 0, sizeof(action));
+	action.sa_handler = crashHandler;
+	sigemptyset(&action.sa_mask);
+	action.sa_flags = SA_RESETHAND;
+
+	sigaction(SIGSEGV, &action, NULL);
+	sigaction(SIGBUS, &action, NULL);
+	sigaction(SIGABRT, &action, NULL);
+}
+
+static void crashHandler(int signalNumber)
+{
+	void* frames[64];
+	int count;
+
+	fprintf(stderr, "\nFatal signal %d. Backtrace:\n", signalNumber);
+	count = backtrace(frames, sizeof(frames) / sizeof(frames[0]));
+	backtrace_symbols_fd(frames, count, STDERR_FILENO);
+	_exit(128 + signalNumber);
+}
 
 int archUpdateEmuDisplay(int syncMode)
 {
@@ -191,17 +227,17 @@ static void handleEvent(SDL_Event* event)
             else if (inputEventGetState(EC_JOY_BUTTONR))	// plaire avoid key duplicate
                 actionDiskQuickChange();
         }
-		joystickButtonUpdate(event);
+		joystickButtonUpdate(&event->jbutton);
 		break;
 	case SDL_JOYAXISMOTION:
-		joystickAxisUpdate(event);
+		joystickAxisUpdate(&event->jaxis);
 		break;
 	case SDL_KEYDOWN:
-		keyboardUpdate(event);
+		keyboardUpdate(&event->key);
 		shortcutCheckDown(shortcuts, HOTKEY_TYPE_KEYBOARD, event->key.keysym.mod, event->key.keysym.sym);
 		break;
 	case SDL_KEYUP:
-		keyboardUpdate(event);
+		keyboardUpdate(&event->key);
 		shortcutCheckUp(shortcuts, HOTKEY_TYPE_KEYBOARD, event->key.keysym.mod, event->key.keysym.sym);
 		break;
 	// DEPRECATED on sdl2 -- case SDL_ACTIVEEVENT:
@@ -262,6 +298,13 @@ static void setDefaultPaths(const char* rootDir)
 
 int main(int argc, char **argv)
 {
+	installCrashHandler();
+
+	if (SDL_Init(SDL_INIT_EVERYTHING) != 0){
+		fprintf(stderr,"PiMain SDL_Init failed: %s\n", SDL_GetError());
+		return 1;
+	}
+
 //#ifdef RASPI_GPIO
 	//fprintf(stderr,"PiMain is calling gpioInit()\n");
 	gpioInit();
@@ -269,19 +312,15 @@ int main(int argc, char **argv)
 
 	if (!piInitVideo()) {
 		fprintf(stderr, "piInitVideo() failed");
+		SDL_Quit();
 		return 1;
 	}
 
 	if (!piInitUdev()) {
 		fprintf(stderr, "piInitUdev() failed");
 		piDestroyVideo();
+		SDL_Quit();
 		return 1;
-	}
-	
-	if (SDL_Init(SDL_INIT_EVERYTHING) != 0){
-		fprintf(stderr,"PiMain SDL_Init failed: %s\n", SDL_GetError());
-		/*SDL_Quit();
-		exit(1);*/
 	}
 
 /*	if (SDL_InitSubSystem(SDL_INIT_TIMER|SDL_INIT_EVENTS|SDL_INIT_GAMECONTROLLER|SDL_INIT_AUDIO) != 0){

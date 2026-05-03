@@ -53,7 +53,7 @@ typedef struct SdlMouse {
 
 SdlMouse mouse;
 
-static char* arrow[] = {
+static const char* arrow[] = {
     "X                               ",
     "XX                              ",
     "X.X                             ",
@@ -88,7 +88,7 @@ static char* arrow[] = {
     "                                "
 };
 
-static char* cross[] = {
+static const char* cross[] = {
     "             XXXXX              ",
     "            X.....X             ",
     "            X.....X             ",
@@ -257,4 +257,3 @@ void archMouseEmuEnable(AmEnableMode mode)
 { 
    mouse.mode = mode;
 }
-

@@ -24,9 +24,11 @@
 ******************************************************************************
 */
 
+#ifndef PI_GPIO_H
 #define PI_GPIO_H
 
 void gpioInit();
 void gpioUpdateLeds();
 void gpioShutdown();
 
+#endif

@@ -33,10 +33,14 @@
 #include "IoPort.h"
 #include "MsxBus.h"
 #include "SCC.h"
+#include "Board.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 static FILE* f = NULL;
+
+#define MSXBUS_CACHE_LINE_SIZE 64
+#define MSXBUS_CACHE_LINES_PER_PAGE (0x2000 / MSXBUS_CACHE_LINE_SIZE)
 
 typedef struct {
     int deviceHandle;
@@ -48,7 +52,56 @@ typedef struct {
     SccMode sccMode;
     SCC* scc;
 	int sccEnable;
+    UInt8* cache[4];
+    UInt8 cacheValid[4][MSXBUS_CACHE_LINES_PER_PAGE];
+    int cacheEnabled;
 } RomMapperMsxBus;
+
+static void invalidateCache(RomMapperMsxBus* rm)
+{
+    int i;
+    for (i = 0; i < 4; i++) {
+        memset(rm->cacheValid[i], 0, sizeof(rm->cacheValid[i]));
+    }
+}
+
+static int isCacheableAddress(UInt16 address)
+{
+    if (address < 0x4000 || address > 0xbfff) {
+        return 0;
+    }
+
+    /*
+     * Physical cartridges are not just ROM arrays. Avoid common mapper and SCC
+     * control windows so cache fill does not pre-read stateful hardware areas.
+     */
+    if ((address >= 0x5000 && address < 0x6000) ||
+        (address >= 0x7000 && address < 0x8000) ||
+        (address >= 0x9000 && address < 0xa000) ||
+        (address >= 0xb000 && address < 0xc000)) {
+        return 0;
+    }
+
+    return 1;
+}
+
+static void fillCacheLine(RomMapperMsxBus* rm, int page, int line)
+{
+    UInt16 base = 0x4000 + page * 0x2000 + line * MSXBUS_CACHE_LINE_SIZE;
+    int i;
+
+    if (rm->cache[page] == NULL) {
+        rm->cache[page] = malloc(0x2000);
+    }
+    if (rm->cache[page] == NULL) {
+        return;
+    }
+
+    for (i = 0; i < MSXBUS_CACHE_LINE_SIZE; i++) {
+        rm->cache[page][line * MSXBUS_CACHE_LINE_SIZE + i] = msxBusRead(rm->msxBus, base + i);
+    }
+    rm->cacheValid[page][line] = 1;
+}
 
 static void saveState(RomMapperMsxBus* rm)
 {
@@ -75,6 +128,10 @@ static void destroy(RomMapperMsxBus* rm)
 //    fclose(f);
     f = NULL;
 
+    for (int i = 0; i < 4; i++) {
+        free(rm->cache[i]);
+    }
+
     free(rm);
 }
 
@@ -89,6 +146,7 @@ static void writeIo(RomMapperMsxBus* rm, UInt16 port, UInt8 value)
 {
 //	if (port >= 0x7c && port <= 0xa3)
 //		printf("writeIO:%02x,%02x\n", port, value);
+    invalidateCache(rm);
     msxBusWriteIo(rm->msxBus, port, value);
 }
 
@@ -100,6 +158,21 @@ static UInt8 read(RomMapperMsxBus* rm, UInt16 address)
         return sccRead(rm->scc, (UInt8)(address & 0xff));
     }
 #endif	
+    if (address > 0xbfff) {
+        return 0xff;
+    }
+    if (rm->cacheEnabled && isCacheableAddress(address)) {
+        int page = (address - 0x4000) >> 13;
+        int line = (address & 0x1fff) / MSXBUS_CACHE_LINE_SIZE;
+        if (page >= 0 && page < 4) {
+            if (!rm->cacheValid[page][line]) {
+                fillCacheLine(rm, page, line);
+            }
+            if (rm->cacheValid[page][line]) {
+                return rm->cache[page][address & 0x1fff];
+            }
+        }
+    }
     return msxBusRead(rm->msxBus, address);
 }
 
@@ -115,6 +188,9 @@ static void write(RomMapperMsxBus* rm, UInt16 address, UInt8 value)
     }
 #endif
 //	printf("mw:%04x-%02x\n", address, value);
+    if (address >= 0x4000 && address <= 0xbfff) {
+        invalidateCache(rm);
+    }
 	msxBusWrite(rm->msxBus, address, value);
 }
 
@@ -136,6 +212,12 @@ int romMapperMsxBusCreate(int cartSlot, int slot, int sslot)
 	rm->scc         = sccCreate(boardGetMixer());
     rm->sccMode     = SCC_COMPATIBLE;
 	rm->sccEnable	= 0;
+    rm->cacheEnabled = getenv("MSXBUS_CACHE_DISABLE") == NULL;
+    for (i = 0; i < 4; i++) {
+        rm->cache[i] = NULL;
+        memset(rm->cacheValid[i], 0, sizeof(rm->cacheValid[i]));
+    }
+    printf("MSXBUS cache %s\n", rm->cacheEnabled ? "enabled" : "disabled");
 	
     rm->msxBus = msxBusCreate(cartSlot, slot);
 	if (rm->msxBus)
@@ -156,4 +238,3 @@ int romMapperMsxBusCreate(int cartSlot, int slot, int sslot)
 
     return 1;
 }
-

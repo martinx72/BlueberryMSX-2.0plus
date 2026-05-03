@@ -57,5 +57,10 @@ int  ledGetHd();
 void ledSetCas(int enable);
 int  ledGetCas();
 
-#endif
+void ledSetSlot1Busy();
+int  ledGetSlot1Busy();
 
+void ledSetSlot2Busy();
+int  ledGetSlot2Busy();
+
+#endif

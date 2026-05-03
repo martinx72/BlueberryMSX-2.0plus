@@ -31,151 +31,113 @@
 #include "InputEvent.h"
 #include "JoystickPort.h"
 #include <stdio.h>
+#include <string.h>
 #include <SDL.h>
 #include <SDL_keyboard.h>
-
-//static int kbdTable[3][SDLK_LAST];
-static long kbdTable[3][0x00000000];
 
 static int inputTypeScanStart = 0;
 static int inputTypeScanEnd = 1;
 
 extern Properties *properties;
 
-static void initKbdTable()
+static int keyToEventCode(SDL_Keycode key)
 {
-	memset (kbdTable, 0, sizeof(kbdTable));
-
-	kbdTable[0][SDLK_0] = EC_0;
-	kbdTable[0][SDLK_1] = EC_1;
-	kbdTable[0][SDLK_2] = EC_2;
-	kbdTable[0][SDLK_3] = EC_3;
-	kbdTable[0][SDLK_4] = EC_4;
-	kbdTable[0][SDLK_5] = EC_5;
-	kbdTable[0][SDLK_6] = EC_6;
-	kbdTable[0][SDLK_7] = EC_7;
-	kbdTable[0][SDLK_8] = EC_8;
-	kbdTable[0][SDLK_9] = EC_9;
-
-	kbdTable[0][SDLK_MINUS       ] = EC_NEG;
-	kbdTable[0][SDLK_EQUALS      ] = EC_CIRCFLX;
-	kbdTable[0][SDLK_BACKSLASH   ] = EC_BKSLASH;
-	kbdTable[0][SDLK_LEFTBRACKET ] = EC_AT;
-	kbdTable[0][SDLK_RIGHTBRACKET] = EC_LBRACK;
-	kbdTable[0][SDLK_SEMICOLON   ] = EC_SEMICOL;
-	kbdTable[0][SDLK_QUOTE       ] = EC_COLON;
-	kbdTable[0][SDLK_CARET       ] = EC_RBRACK;
-	kbdTable[0][SDLK_COMMA       ] = EC_COMMA;
-	kbdTable[0][SDLK_PERIOD      ] = EC_PERIOD;
-	kbdTable[0][SDLK_SLASH       ] = EC_DIV;
-	kbdTable[0][SDLK_RCTRL       ] = EC_UNDSCRE;
-
-	kbdTable[0][SDLK_a] = EC_A;
-	kbdTable[0][SDLK_b] = EC_B;
-	kbdTable[0][SDLK_c] = EC_C;
-	kbdTable[0][SDLK_d] = EC_D;
-	kbdTable[0][SDLK_e] = EC_E;
-	kbdTable[0][SDLK_f] = EC_F;
-	kbdTable[0][SDLK_g] = EC_G;
-	kbdTable[0][SDLK_h] = EC_H;
-	kbdTable[0][SDLK_i] = EC_I;
-	kbdTable[0][SDLK_j] = EC_J;
-	kbdTable[0][SDLK_k] = EC_K;
-	kbdTable[0][SDLK_l] = EC_L;
-	kbdTable[0][SDLK_m] = EC_M;
-	kbdTable[0][SDLK_n] = EC_N;
-	kbdTable[0][SDLK_o] = EC_O;
-	kbdTable[0][SDLK_p] = EC_P;
-	kbdTable[0][SDLK_q] = EC_Q;
-	kbdTable[0][SDLK_r] = EC_R;
-	kbdTable[0][SDLK_s] = EC_S;
-	kbdTable[0][SDLK_t] = EC_T;
-	kbdTable[0][SDLK_u] = EC_U;
-	kbdTable[0][SDLK_v] = EC_V;
-	kbdTable[0][SDLK_w] = EC_W;
-	kbdTable[0][SDLK_x] = EC_X;
-	kbdTable[0][SDLK_y] = EC_Y;
-	kbdTable[0][SDLK_z] = EC_Z;
-
-	kbdTable[0][SDLK_F1       ] = EC_F1;
-	kbdTable[0][SDLK_F2       ] = EC_F2;
-	kbdTable[0][SDLK_F3       ] = EC_F3;
-	kbdTable[0][SDLK_F4       ] = EC_F4;
-	kbdTable[0][SDLK_F5       ] = EC_F5;
-	kbdTable[0][SDLK_ESCAPE   ] = EC_ESC;
-	kbdTable[0][SDLK_TAB      ] = EC_TAB;
-	kbdTable[0][SDLK_PAGEUP   ] = EC_STOP;
-	kbdTable[0][SDLK_BACKSPACE] = EC_BKSPACE;
-	kbdTable[0][SDLK_END      ] = EC_SELECT;
-	kbdTable[0][SDLK_RETURN   ] = EC_RETURN;
-	kbdTable[0][SDLK_SPACE    ] = EC_SPACE;
-	kbdTable[0][SDLK_HOME     ] = EC_CLS;
-	kbdTable[0][SDLK_INSERT   ] = EC_INS;
-	kbdTable[0][SDLK_DELETE   ] = EC_DEL;
-	kbdTable[0][SDLK_LEFT     ] = EC_LEFT;
-	kbdTable[0][SDLK_UP       ] = EC_UP;
-	kbdTable[0][SDLK_RIGHT    ] = EC_RIGHT;
-	kbdTable[0][SDLK_DOWN     ] = EC_DOWN;
-
-	kbdTable[0][SDLK_KP_MULTIPLY] = EC_NUMMUL;
-	kbdTable[0][SDLK_KP_PLUS    ] = EC_NUMADD;
-	kbdTable[0][SDLK_KP_DIVIDE  ] = EC_NUMDIV;
-	kbdTable[0][SDLK_KP_MINUS   ] = EC_NUMSUB;
-	kbdTable[0][SDLK_KP_PERIOD  ] = EC_NUMPER;
-	kbdTable[0][SDLK_PAGEDOWN   ] = EC_NUMCOM;
-	kbdTable[0][SDLK_KP_0] = EC_NUM0;
-	kbdTable[0][SDLK_KP_1] = EC_NUM1;
-	kbdTable[0][SDLK_KP_2] = EC_NUM2;
-	kbdTable[0][SDLK_KP_3] = EC_NUM3;
-	kbdTable[0][SDLK_KP_4] = EC_NUM4;
-	kbdTable[0][SDLK_KP_5] = EC_NUM5;
-	kbdTable[0][SDLK_KP_6] = EC_NUM6;
-	kbdTable[0][SDLK_KP_7] = EC_NUM7;
-	kbdTable[0][SDLK_KP_8] = EC_NUM8;
-	kbdTable[0][SDLK_KP_9] = EC_NUM9;
-
-	kbdTable[0][SDLK_LGUI  ] = EC_TORIKE;
-	kbdTable[0][SDLK_RGUI  ] = EC_JIKKOU;
-	kbdTable[0][SDLK_LSHIFT  ] = EC_LSHIFT;
-	kbdTable[0][SDLK_RSHIFT  ] = EC_RSHIFT;
-	kbdTable[0][SDLK_LCTRL   ] = EC_CTRL;
-	kbdTable[0][SDLK_LALT    ] = EC_GRAPH;
-	kbdTable[0][SDLK_RALT    ] = EC_CODE;
-	kbdTable[0][SDLK_CAPSLOCK] = EC_CAPS;
-	kbdTable[0][SDLK_KP_ENTER] = EC_PAUSE;
-	kbdTable[0][SDLK_SYSREQ  ] = EC_PRINT;
-
-	/*kbdTable[1][SDLK_SPACE       ] = EC_JOY1_BUTTON1;
-	kbdTable[1][SDLK_LCTRL       ] = EC_JOY1_BUTTON2;
-	kbdTable[1][SDLK_LEFT        ] = EC_JOY1_LEFT;
-	kbdTable[1][SDLK_UP          ] = EC_JOY1_UP;
-	kbdTable[1][SDLK_RIGHT       ] = EC_JOY1_RIGHT;
-	kbdTable[1][SDLK_DOWN        ] = EC_JOY1_DOWN;
-	kbdTable[1][SDLK_0           ] = EC_COLECO1_0;
-	kbdTable[1][SDLK_1           ] = EC_COLECO1_1;
-	kbdTable[1][SDLK_2           ] = EC_COLECO1_2;
-	kbdTable[1][SDLK_3           ] = EC_COLECO1_3;
-	kbdTable[1][SDLK_4           ] = EC_COLECO1_4;
-	kbdTable[1][SDLK_5           ] = EC_COLECO1_5;
-	kbdTable[1][SDLK_6           ] = EC_COLECO1_6;
-	kbdTable[1][SDLK_7           ] = EC_COLECO1_7;
-	kbdTable[1][SDLK_8           ] = EC_COLECO1_8;
-	kbdTable[1][SDLK_9           ] = EC_COLECO1_9;
-	kbdTable[1][SDLK_MINUS       ] = EC_COLECO1_STAR;
-	kbdTable[1][SDLK_EQUALS      ] = EC_COLECO1_HASH;
-
-	kbdTable[2][SDLK_KP_0     ] = EC_COLECO2_0;
-	kbdTable[2][SDLK_KP_1     ] = EC_COLECO2_1;
-	kbdTable[2][SDLK_KP_2     ] = EC_COLECO2_2;
-	kbdTable[2][SDLK_KP_3     ] = EC_COLECO2_3;
-	kbdTable[2][SDLK_KP_4     ] = EC_COLECO2_4;
-	kbdTable[2][SDLK_KP_5     ] = EC_COLECO2_5;
-	kbdTable[2][SDLK_KP_6     ] = EC_COLECO2_6;
-	kbdTable[2][SDLK_KP_7     ] = EC_COLECO2_7;
-	kbdTable[2][SDLK_KP_8     ] = EC_COLECO2_8;
-	kbdTable[2][SDLK_KP_9     ] = EC_COLECO2_9;
-	kbdTable[2][SDLK_KP_MULTIPLY    ] = EC_COLECO2_STAR;
-	kbdTable[2][SDLK_KP_DIVIDE      ] = EC_COLECO2_HASH;*/
+	switch (key) {
+	case SDLK_0: return EC_0;
+	case SDLK_1: return EC_1;
+	case SDLK_2: return EC_2;
+	case SDLK_3: return EC_3;
+	case SDLK_4: return EC_4;
+	case SDLK_5: return EC_5;
+	case SDLK_6: return EC_6;
+	case SDLK_7: return EC_7;
+	case SDLK_8: return EC_8;
+	case SDLK_9: return EC_9;
+	case SDLK_MINUS: return EC_NEG;
+	case SDLK_EQUALS: return EC_CIRCFLX;
+	case SDLK_BACKSLASH: return EC_BKSLASH;
+	case SDLK_LEFTBRACKET: return EC_AT;
+	case SDLK_RIGHTBRACKET: return EC_LBRACK;
+	case SDLK_SEMICOLON: return EC_SEMICOL;
+	case SDLK_QUOTE: return EC_COLON;
+	case SDLK_CARET: return EC_RBRACK;
+	case SDLK_COMMA: return EC_COMMA;
+	case SDLK_PERIOD: return EC_PERIOD;
+	case SDLK_SLASH: return EC_DIV;
+	case SDLK_RCTRL: return EC_UNDSCRE;
+	case SDLK_a: return EC_A;
+	case SDLK_b: return EC_B;
+	case SDLK_c: return EC_C;
+	case SDLK_d: return EC_D;
+	case SDLK_e: return EC_E;
+	case SDLK_f: return EC_F;
+	case SDLK_g: return EC_G;
+	case SDLK_h: return EC_H;
+	case SDLK_i: return EC_I;
+	case SDLK_j: return EC_J;
+	case SDLK_k: return EC_K;
+	case SDLK_l: return EC_L;
+	case SDLK_m: return EC_M;
+	case SDLK_n: return EC_N;
+	case SDLK_o: return EC_O;
+	case SDLK_p: return EC_P;
+	case SDLK_q: return EC_Q;
+	case SDLK_r: return EC_R;
+	case SDLK_s: return EC_S;
+	case SDLK_t: return EC_T;
+	case SDLK_u: return EC_U;
+	case SDLK_v: return EC_V;
+	case SDLK_w: return EC_W;
+	case SDLK_x: return EC_X;
+	case SDLK_y: return EC_Y;
+	case SDLK_z: return EC_Z;
+	case SDLK_F1: return EC_F1;
+	case SDLK_F2: return EC_F2;
+	case SDLK_F3: return EC_F3;
+	case SDLK_F4: return EC_F4;
+	case SDLK_F5: return EC_F5;
+	case SDLK_ESCAPE: return EC_ESC;
+	case SDLK_TAB: return EC_TAB;
+	case SDLK_PAGEUP: return EC_STOP;
+	case SDLK_BACKSPACE: return EC_BKSPACE;
+	case SDLK_END: return EC_SELECT;
+	case SDLK_RETURN: return EC_RETURN;
+	case SDLK_SPACE: return EC_SPACE;
+	case SDLK_HOME: return EC_CLS;
+	case SDLK_INSERT: return EC_INS;
+	case SDLK_DELETE: return EC_DEL;
+	case SDLK_LEFT: return EC_LEFT;
+	case SDLK_UP: return EC_UP;
+	case SDLK_RIGHT: return EC_RIGHT;
+	case SDLK_DOWN: return EC_DOWN;
+	case SDLK_KP_MULTIPLY: return EC_NUMMUL;
+	case SDLK_KP_PLUS: return EC_NUMADD;
+	case SDLK_KP_DIVIDE: return EC_NUMDIV;
+	case SDLK_KP_MINUS: return EC_NUMSUB;
+	case SDLK_KP_PERIOD: return EC_NUMPER;
+	case SDLK_PAGEDOWN: return EC_NUMCOM;
+	case SDLK_KP_0: return EC_NUM0;
+	case SDLK_KP_1: return EC_NUM1;
+	case SDLK_KP_2: return EC_NUM2;
+	case SDLK_KP_3: return EC_NUM3;
+	case SDLK_KP_4: return EC_NUM4;
+	case SDLK_KP_5: return EC_NUM5;
+	case SDLK_KP_6: return EC_NUM6;
+	case SDLK_KP_7: return EC_NUM7;
+	case SDLK_KP_8: return EC_NUM8;
+	case SDLK_KP_9: return EC_NUM9;
+	case SDLK_LGUI: return EC_TORIKE;
+	case SDLK_RGUI: return EC_JIKKOU;
+	case SDLK_LSHIFT: return EC_LSHIFT;
+	case SDLK_RSHIFT: return EC_RSHIFT;
+	case SDLK_LCTRL: return EC_CTRL;
+	case SDLK_LALT: return EC_GRAPH;
+	case SDLK_RALT: return EC_CODE;
+	case SDLK_CAPSLOCK: return EC_CAPS;
+	case SDLK_KP_ENTER: return EC_PAUSE;
+	case SDLK_SYSREQ: return EC_PRINT;
+	default: return EC_NONE;
+	}
 }
 
 void piInputResetJoysticks()
@@ -231,42 +193,34 @@ void keyboardInit(Properties *properties)
 		fprintf(stderr, "Initializing ColecoVision input\n");
 	}
 
-	initKbdTable();
 	inputEventReset();
 }
 
 void keyboardUpdate(SDL_KeyboardEvent *event)
 {
-	int i;
-	for (i = inputTypeScanStart; i <= inputTypeScanEnd; i++) {
-		//fprintf(stderr,"keysym.scancode=%16x\n",event->keysym.scancode);
-		//fprintf(stderr,"keysym.sym=%16x\n",event->keysym.sym);
-		if (event->keysym.scancode == 0x7A) {
-			if (event->type == SDL_KEYUP) 
-				inputEventUnset(kbdTable[i][SDLK_RALT]);
-			else if (event->type == SDL_KEYDOWN)
-				inputEventSet(kbdTable[i][SDLK_RALT]);
-		} else if (event->type == SDL_KEYUP) {
-			if (event->keysym.scancode == 0x2e) {
-				inputEventUnset(EC_CIRCFLX);
-			} else if (event->keysym.scancode == 0x3b) {
-				inputEventUnset(EC_F2);
-			} else {
-				inputEventUnset(kbdTable[i][event->keysym.sym]);
-			}
-		} else if (event->type == SDL_KEYDOWN) {
-			if (event->keysym.scancode == 0x2e) {
-				//inputEventSet(kbdTable[i][SDLK_EQUALS]);
-				inputEventSet(EC_CIRCFLX);
-				//fprintf(stderr,"BYPASSING: keysym:%16x, kbdTable entry:%16x\n",event->keysym.sym,kbdTable[0][SDLK_EQUALS]);
-			} else if (event->keysym.scancode == 0x3b) {
-				inputEventSet(EC_F2);
-				//fprintf(stderr,"BYPASSING: keysym:%16x, kbdTable entry:%16x\n",event->keysym.sym,kbdTable[0][event->keysym.sym]);
-			} else {
-			inputEventSet(kbdTable[i][event->keysym.sym]);
-			//fprintf(stderr,"keysym:%16x, kbdTable entry:%16x\n",event->keysym.sym,kbdTable[0][event->keysym.sym]);
-			}
-		}
+	int eventCode;
+
+	(void)inputTypeScanStart;
+	(void)inputTypeScanEnd;
+
+	if (event->keysym.scancode == 0x7A) {
+		eventCode = EC_CODE;
+	} else if (event->keysym.scancode == 0x2e) {
+		eventCode = EC_CIRCFLX;
+	} else if (event->keysym.scancode == 0x3b) {
+		eventCode = EC_F2;
+	} else {
+		eventCode = keyToEventCode(event->keysym.sym);
+	}
+
+	if (eventCode == EC_NONE) {
+		return;
+	}
+
+	if (event->type == SDL_KEYUP) {
+		inputEventUnset(eventCode);
+	} else if (event->type == SDL_KEYDOWN) {
+		inputEventSet(eventCode);
 	}
 }
 

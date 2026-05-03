@@ -25,28 +25,32 @@
 */
 
 #define RPMC_V5
-#include <bcm2835.h>
 // Access from ARM Running Linux
 #include "rpi-gpio.h"
    
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>  
 #include <fcntl.h>
+#include <stdint.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
-#include <bcm2835.h>
 #include <time.h>
 #include <sched.h>
 #include <unistd.h>
 #include <pthread.h>
 
+#include "Board.h"
 #include "barrier.h"
  
 #define PAGE_SIZE (4*1024)
 #define BLOCK_SIZE (4*1024)
  
-int  mem_fd;
-void *gpio_map;
+static int mem_fd = -1;
+static void *gpio_map;
+static int clk_fd = -1;
+static void *clk_map;
  
 // I/O access
 volatile unsigned *gpio;
@@ -54,13 +58,98 @@ volatile unsigned *gpio10;
 volatile unsigned *gpio7;
 volatile unsigned *gpio13;
 volatile unsigned *gpio1;
-volatile unsigned *gclk_base;
- 
+static volatile uint32_t *rp1Gpio;
+static volatile uint32_t *rp1Clocks;
+
+#define RP1_MEM_SIZE           0x30000
+#define RP1_REG_SIZE           sizeof(uint32_t)
+#define RP1_IO_BANK0_OFFSET    0x00000
+#define RP1_SYS_RIO0_OFFSET    0x10000
+#define RP1_PADS_BANK0_OFFSET  0x20000
+#define RP1_RW_OFFSET          0x0000
+#define RP1_SET_OFFSET         0x2000
+#define RP1_CLR_OFFSET         0x3000
+#define RP1_GPIO_CTRL          0x0004
+#define RP1_GPIO_OFFSET        8
+#define RP1_CTRL_FUNCSEL_MASK  0x001f
+#define RP1_CTRL_OUTOVER_MASK  0x3000
+#define RP1_CTRL_OEOVER_MASK   0xc000
+#define RP1_FUNCSEL_GPIO       5
+#define RP1_FUNCSEL_GPCLK0     3
+#define RP1_PADS_GPIO          0x04
+#define RP1_PADS_OFFSET        4
+#define RP1_PADS_IN_ENABLE     0x40
+#define RP1_PADS_OUT_DISABLE   0x80
+#define RP1_PADS_BIAS_MASK     0x0c
+#define RP1_PADS_BIAS_PULL_UP  0x08
+#define RP1_RIO_OUT            0x00
+#define RP1_RIO_OE             0x04
+#define RP1_RIO_IN             0x08
+
+#define RP1_CLOCK_BASE_PHYS    0x1f00018000ULL
+#define RP1_CLOCK_MEM_SIZE     0x1000
+#define RP1_GPCLK0_RATE        3579545ULL
+#define RP1_XOSC_RATE          50000000ULL
+#define RP1_GPCLK_OE_CTRL      0x00000
+#define RP1_CLK_GP0_OFFSET     0x00174
+#define RP1_CLK_GP0_CTRL       (RP1_CLK_GP0_OFFSET + 0x00)
+#define RP1_CLK_GP0_DIV_INT    (RP1_CLK_GP0_OFFSET + 0x04)
+#define RP1_CLK_GP0_DIV_FRAC   (RP1_CLK_GP0_OFFSET + 0x08)
+#define RP1_CLK_GP0_SEL        (RP1_CLK_GP0_OFFSET + 0x0c)
+#define RP1_CLK_CTRL_ENABLE    (1u << 11)
+#define RP1_CLK_CTRL_AUXSRC_MASK (0x1fu << 5)
+#define RP1_CLK_DIV_FRAC_BITS  16
+
+static inline volatile uint32_t *rp1Reg(size_t offset)
+{
+	return rp1Gpio + (offset / RP1_REG_SIZE);
+}
+
+static void rp1SetGpioFunction(int pin, uint32_t function)
+{
+	volatile uint32_t *ctrl = rp1Reg(RP1_IO_BANK0_OFFSET + RP1_GPIO_CTRL + pin * RP1_GPIO_OFFSET + RP1_RW_OFFSET);
+	uint32_t value = *ctrl;
+	value &= ~(RP1_CTRL_FUNCSEL_MASK | RP1_CTRL_OUTOVER_MASK | RP1_CTRL_OEOVER_MASK);
+	value |= function;
+	*ctrl = value;
+}
+
+static void rp1EnablePad(int pin, int pullUp)
+{
+	volatile uint32_t *pad = rp1Reg(RP1_PADS_BANK0_OFFSET + RP1_PADS_GPIO + pin * RP1_PADS_OFFSET + RP1_RW_OFFSET);
+	uint32_t value = *pad;
+	value |= RP1_PADS_IN_ENABLE;
+	value &= ~RP1_PADS_OUT_DISABLE;
+	value &= ~RP1_PADS_BIAS_MASK;
+	if (pullUp) {
+		value |= RP1_PADS_BIAS_PULL_UP;
+	}
+	*pad = value;
+}
+
+static void rp1SetInput(int pin)
+{
+	rp1SetGpioFunction(pin, RP1_FUNCSEL_GPIO);
+	rp1EnablePad(pin, 1);
+	*rp1Reg(RP1_SYS_RIO0_OFFSET + RP1_RIO_OE + RP1_CLR_OFFSET) = 1u << pin;
+}
+
+static void rp1SetOutput(int pin)
+{
+	rp1SetGpioFunction(pin, RP1_FUNCSEL_GPIO);
+	rp1EnablePad(pin, 1);
+	*rp1Reg(RP1_SYS_RIO0_OFFSET + RP1_RIO_OE + RP1_SET_OFFSET) = 1u << pin;
+}
+
+static inline volatile uint32_t *rp1ClockReg(size_t offset)
+{
+	return rp1Clocks + (offset / RP1_REG_SIZE);
+}
  
 // GPIO setup macros. Always use INP_GPIO(x) before using OUT_GPIO(x) or SET_GPIO_ALT(x,y)
-#define INP_GPIO(g) *(gpio+((g)/10)) &= ~(7<<(((g)%10)*3))
-#define OUT_GPIO(g) *(gpio+((g)/10)) |=  (1<<(((g)%10)*3))
-#define SET_GPIO_ALT(g,a) *(gpio+(((g)/10))) |= (((a)<=3?(a)+4:(a)==4?3:2)<<(((g)%10)*3))
+#define INP_GPIO(g) rp1SetInput(g)
+#define OUT_GPIO(g) rp1SetOutput(g)
+#define SET_GPIO_ALT(g,a) rp1SetGpioFunction((g), (a))
  
 #define GPIO_SET *(gpio7)  // sets   bits which are 1 ignores bits which are 0
 #define GPIO_CLR *(gpio10) // clears bits which are 1 ignores bits which are 0
@@ -68,12 +157,7 @@ volatile unsigned *gclk_base;
 #define GET_GPIO(g) (*(gpio13)&(1<<g)) // 0 if LOW, (1<<g) if HIGH
 #define GPIO (*(gpio13))
  
-#define GPIO_PULL *(gpio+37) // Pull up/pull down
-#define GPIO_PULLCLK0 *(gpio+38) // Pull up/pull down clock
-
 #define GZ_CLK_BUSY    (1 << 7)
-#define GP_CLK0_CTL *(gclk_base + 0x1C)
-#define GP_CLK0_DIV *(gclk_base + 0x1D)
 
 #ifdef RPMC_V5
 #define RD0		0
@@ -201,61 +285,73 @@ volatile unsigned *gclk_base;
 #define MSX_SET_INPUT(g)  INP_GPIO(g)
 #define MSX_SET_CLOCK(g)  INP_GPIO(g); ALT0_GPIO(g)
 
-pthread_mutex_t mutex;
+static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 
 int setup_io();
+static int setup_gclk(void);
+static void clear_gclk(void);
+static void frontledWrite(unsigned char byte, int force);
 void frontled(unsigned char byte);
 int msxread(int slot, unsigned short addr);
 void msxwrite(int slot, unsigned short addr, unsigned char byte);
 int msxreadio(unsigned short addr);
 void msxwriteio(unsigned short addr, unsigned char byte);
 void clear_io();
-void setup_gclk();
 
 
-void SetAddress(unsigned short addr)
+static inline void gpioDelay(int cycles)
+{
+	for (int i = 0; i < cycles; i++) {
+		__asm__ __volatile__("" ::: "memory");
+	}
+}
+
+static inline int waitForReady(void)
+{
+	for (int i = 0; i < 100000; i++) {
+		if (GPIO & MSX_WAIT) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static inline void SetAddress(unsigned short addr)
 {
 	GPIO_CLR = LE_C | 0xffff | DAT_DIR;
 	GPIO_SET = LE_A | LE_D | addr;
 	GPIO_SET = LE_A;
-        GPIO_CLR = LE_A;
+	GPIO_CLR = LE_A | LE_D;
 	GPIO_SET = LE_C | MSX_CONTROLS;
 	GPIO_CLR = LE_D | 0xff;
 }	
 
-void SetDelay(int j)
-{
-	for(int i=0; i<j/2; i++)   // plaire
-	    GPIO_SET = 0;
-}
-
-void SetData(int ioflag, int flag, int delay, unsigned char byte)
+static inline void SetData(int ioflag, int flag, int delay, unsigned char byte)
 {
 	GPIO_SET = byte;
 	GPIO_CLR = flag | MSX_WR;
 	GPIO_SET = ioflag | MSX_WR;
 	GPIO_SET = ioflag | MSX_WR;
 	GPIO_CLR = flag;
-    SetDelay(5);
+	gpioDelay(5);
 	GPIO_CLR = MSX_WR;
-	while(!(GPIO & MSX_WAIT));
-    SetDelay(delay);
+	waitForReady();
+	gpioDelay(delay);
 	GPIO_SET = MSX_WR;
-    SetDelay(2);
+	gpioDelay(2);
    	GPIO_SET = MSX_CONTROLS;
 	GPIO_CLR = LE_C;
 
 }   
 
-unsigned char GetData(int flag, int rflag, int delay)
+static inline unsigned char GetData(int flag, int delay)
 {
 	unsigned char byte;
-	GPIO_SET = DAT_DIR | 0xff;
-	GPIO_CLR = flag;
-    SetDelay(1);
-	GPIO_CLR = rflag;
-	while(!(GPIO & MSX_WAIT));
-	SetDelay(delay);
+	GPIO_CLR = flag | 0xff;
+	GPIO_SET = DAT_DIR;
+	gpioDelay(delay);
+	waitForReady();
+	gpioDelay(10);
 	byte = GPIO;
   	GPIO_SET = LE_D | MSX_CONTROLS;
 	GPIO_CLR = LE_C;
@@ -269,7 +365,7 @@ unsigned char GetData(int flag, int rflag, int delay)
 	cs1 = (addr & 0xc000) == 0x4000 ? MSX_CS1: 0;
 	cs2 = (addr & 0xc000) == 0x8000 ? MSX_CS2: 0;
 	SetAddress(addr);
-	byte = GetData((slot == 0 ? MSX_SLTSL1 : MSX_SLTSL3) | MSX_MREQ, MSX_RD | cs1 | cs2, 30);
+	byte = GetData((slot == 0 ? MSX_SLTSL1 : MSX_SLTSL3) | MSX_MREQ | MSX_RD | cs1 | cs2, 50);
 #ifdef DEBUG    
 	printf("+%04x:%02xr\n", addr, byte);
 #endif
@@ -290,7 +386,7 @@ unsigned char GetData(int flag, int rflag, int delay)
  {
 	unsigned char byte;
 	SetAddress(addr);
-	byte = GetData(MSX_IORQ, MSX_RD, 45);
+	byte = GetData(MSX_IORQ | MSX_RD, 50);
 #ifdef DEBUG      
 	printf("-IO%02x:%02xr\n", addr, byte);
 #endif
@@ -329,50 +425,126 @@ int rtapi_open_as_root(const char *filename, int mode) {
 //
 // Set up a memory regions to access GPIO
 //
+static int setup_gclk(void)
+{
+	uint64_t div;
+	uint32_t divInt;
+	uint32_t divFrac;
+	uint32_t ctrl;
+	uint64_t actualRate;
+
+	if (clk_map != NULL) {
+		rp1SetGpioFunction(CLK_PIN, RP1_FUNCSEL_GPCLK0);
+		rp1EnablePad(CLK_PIN, 0);
+		return 0;
+	}
+
+	clk_fd = open("/dev/mem", O_RDWR | O_SYNC | O_CLOEXEC);
+	if (clk_fd < 0) {
+		fprintf(stderr, "Failed to open /dev/mem for RP1 GPCLK0: %s\n", strerror(errno));
+		return -1;
+	}
+
+	clk_map = mmap(NULL, RP1_CLOCK_MEM_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, clk_fd, (off_t)RP1_CLOCK_BASE_PHYS);
+	if (clk_map == MAP_FAILED) {
+		int savedErrno = errno;
+		fprintf(stderr, "Failed to map RP1 clock manager: %s\n", strerror(errno));
+		close(clk_fd);
+		clk_fd = -1;
+		clk_map = NULL;
+		errno = savedErrno;
+		return -1;
+	}
+
+	rp1Clocks = (volatile uint32_t *)clk_map;
+	div = ((RP1_XOSC_RATE << RP1_CLK_DIV_FRAC_BITS) + (RP1_GPCLK0_RATE / 2)) / RP1_GPCLK0_RATE;
+	divInt = div >> RP1_CLK_DIV_FRAC_BITS;
+	divFrac = (uint32_t)(div << (32 - RP1_CLK_DIV_FRAC_BITS));
+
+	*rp1ClockReg(RP1_CLK_GP0_DIV_INT) = divInt;
+	*rp1ClockReg(RP1_CLK_GP0_DIV_FRAC) = divFrac;
+	*rp1ClockReg(RP1_CLK_GP0_SEL) = 1u;
+	ctrl = *rp1ClockReg(RP1_CLK_GP0_CTRL);
+	ctrl &= ~RP1_CLK_CTRL_AUXSRC_MASK;
+	ctrl |= RP1_CLK_CTRL_ENABLE;
+	*rp1ClockReg(RP1_CLK_GP0_CTRL) = ctrl;
+	*rp1ClockReg(RP1_GPCLK_OE_CTRL) = *rp1ClockReg(RP1_GPCLK_OE_CTRL) | 1u;
+
+	rp1SetGpioFunction(CLK_PIN, RP1_FUNCSEL_GPCLK0);
+	rp1EnablePad(CLK_PIN, 0);
+
+	actualRate = (RP1_XOSC_RATE << RP1_CLK_DIV_FRAC_BITS) / div;
+	fprintf(stderr, "RP1 GPCLK0 enabled on GPIO20: requested %llu Hz, actual %llu Hz\n",
+	        (unsigned long long)RP1_GPCLK0_RATE, (unsigned long long)actualRate);
+
+	return 0;
+}
+
+static void clear_gclk(void)
+{
+	if (clk_map != NULL) {
+		*rp1ClockReg(RP1_GPCLK_OE_CTRL) = *rp1ClockReg(RP1_GPCLK_OE_CTRL) & ~1u;
+		*rp1ClockReg(RP1_CLK_GP0_CTRL) = *rp1ClockReg(RP1_CLK_GP0_CTRL) & ~RP1_CLK_CTRL_ENABLE;
+	}
+
+	if (gpio_map != NULL) {
+		rp1SetInput(CLK_PIN);
+	}
+
+	if (clk_map != NULL) {
+		munmap(clk_map, RP1_CLOCK_MEM_SIZE);
+		clk_map = NULL;
+		rp1Clocks = NULL;
+	}
+	if (clk_fd >= 0) {
+		close(clk_fd);
+		clk_fd = -1;
+	}
+}
+
 int setup_io()
 {
-	int i, speed_id, divisor ;	
-	if (!bcm2835_init()) return -1;
-	gpio = bcm2835_regbase(BCM2835_REGBASE_GPIO);
+	if (gpio_map != NULL) {
+		return 0;
+	}
+
+	mem_fd = open("/dev/gpiomem0", O_RDWR | O_SYNC | O_CLOEXEC);
+	if (mem_fd < 0) {
+		fprintf(stderr, "Failed to open /dev/gpiomem0: %s\n", strerror(errno));
+		return -1;
+	}
+
+	gpio_map = mmap(NULL, RP1_MEM_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, mem_fd, 0);
+	if (gpio_map == MAP_FAILED) {
+		int savedErrno = errno;
+		fprintf(stderr, "Failed to map RP1 GPIO memory: %s\n", strerror(errno));
+		close(mem_fd);
+		mem_fd = -1;
+		gpio_map = NULL;
+		errno = savedErrno;
+		return -1;
+	}
+
+	rp1Gpio = (volatile uint32_t *)gpio_map;
+	gpio = (volatile unsigned *)rp1Gpio;
 	for(int i=0; i < 27; i++)
 	{
 		if (i != 20) {	// if use new pads_strength (pads.c)
-			bcm2835_gpio_fsel(i, 1);    
-			bcm2835_gpio_set_pud(i, BCM2835_GPIO_PUD_UP);
+			rp1SetOutput(i);
 		}
 	}
 
-	gpio10 = gpio+10;
-	gpio7 = gpio+7;
-	gpio13 = gpio+13;
-	gpio1 = gpio+1;
-	//SET_GPIO_ALT(20, 5);
-	gclk_base = bcm2835_regbase(BCM2835_REGBASE_CLK);
-	if (gclk_base != MAP_FAILED)
-	{
-		int divi, divr, divf, freq;
-		bcm2835_gpio_fsel(20, BCM2835_GPIO_FSEL_ALT5); // GPIO_20
-		speed_id = 1;
-		freq = 3579545;	// msx clock
-		divi = 19200000 / freq ;
-		divr = 19200000 % freq ;
-		divf = (int)((double)divr * 4096.0 / 19200000.0) ;
-		if (divi > 4095)
-			divi = 4095 ;		
-		divisor = 1 < 12;// | (int)(6648/1024);
-		GP_CLK0_CTL = 0x5A000000 | speed_id;    // GPCLK0 off
-		while (GP_CLK0_CTL & 0x80);    // Wait for BUSY low
-		GP_CLK0_DIV = 0x5A000000 | (divi << 12) | divf; // set DIVI
-		GP_CLK0_CTL = 0x5A000010 | speed_id;    // GPCLK0 on
-		printf("clock enabled: 0x%08x\n", GP_CLK0_CTL );
+	gpio10 = rp1Reg(RP1_SYS_RIO0_OFFSET + RP1_RIO_OUT + RP1_CLR_OFFSET);
+	gpio7 = rp1Reg(RP1_SYS_RIO0_OFFSET + RP1_RIO_OUT + RP1_SET_OFFSET);
+	gpio13 = rp1Reg(RP1_SYS_RIO0_OFFSET + RP1_RIO_IN + RP1_RW_OFFSET);
+	gpio1 = rp1Reg(RP1_SYS_RIO0_OFFSET + RP1_RIO_OE + RP1_RW_OFFSET);
+
+	rp1SetInput(27);
+	if (setup_gclk() != 0) {
+		fprintf(stderr, "RP1 GPCLK0 setup failed; the MSX slot board may not read cartridges without the 3.579545 MHz clock on GPIO20.\n");
 	}
-	else
-		printf("clock disabled\n");
-	
-	bcm2835_gpio_pud(BCM2835_GPIO_PUD_UP);
-	for(int i = 0; i < 8; i++)
-		bcm2835_gpio_pudclk(i, 1);
-	bcm2835_gpio_pudclk(27,1);
+
+	fprintf(stderr, "RP1 GPIO initialized via /dev/gpiomem0\n");
 	
 	GPIO_SET = LE_C | MSX_CONTROLS | MSX_WAIT | MSX_INT;
 	GPIO_SET = LE_A | LE_D;
@@ -400,7 +572,23 @@ int stick_this_thread_to_core(int core_id) {
 #endif
 void clear_io()
 {
-//	spi_clear();
+	if (gpio_map != NULL) {
+		frontledWrite(0x0, 1);
+		GPIO_SET = LE_C | MSX_CONTROLS | MSX_WAIT | MSX_INT | MSX_RESET;
+		GPIO_CLR = LE_A | LE_D | DAT_DIR | 0xffff;
+	}
+	clear_gclk();
+
+	if (gpio_map != NULL) {
+		munmap(gpio_map, RP1_MEM_SIZE);
+		gpio_map = NULL;
+		rp1Gpio = NULL;
+		gpio = NULL;
+	}
+	if (mem_fd >= 0) {
+		close(mem_fd);
+		mem_fd = -1;
+	}
 }
 
 void msxinit()
@@ -408,13 +596,14 @@ void msxinit()
 	const struct sched_param priority = {1};
 	sched_setscheduler(0, SCHED_FIFO, &priority);  
 //	stick_this_thread_to_core(0);
+
 	if (setup_io() == -1)
     {
         printf("GPIO init error\n");
         exit(0);
     }
-    frontled(0x0);
-	printf("MSX BUS initialized\n");
+    frontledWrite(0x0, 1);
+	printf("MSX BUS initialized via userspace GPIO\n");
 }
 
 void msxclose()
@@ -428,11 +617,20 @@ int msx_pack_check()
 }
 void frontled(unsigned char byte)
 {
+    frontledWrite(byte, 0);
+}
+
+static void frontledWrite(unsigned char byte, int force)
+{
 #define SRCLK (1<<RC22)
 #define RCLK (1<<RC23)
 #define SER (1<<RC26)
     static unsigned char oldbyte = 0;
-    if (oldbyte != byte)
+    if (gpio_map == NULL || gpio7 == NULL || gpio10 == NULL) {
+        oldbyte = byte;
+        return;
+    }
+    if (force || oldbyte != byte)
     {
         oldbyte = byte;
         pthread_mutex_lock(&mutex);

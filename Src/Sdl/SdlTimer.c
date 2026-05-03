@@ -36,7 +36,6 @@
 
 void* archCreateTimer(int period, int (*timerCallback)(void*)) { return NULL; }
 void archTimerDestroy(void* timer) {}
-static SDL_TimerID *my_timer_id 
 
 // The only timer that is required is a high res timer. The resolution is
 // not super important, the higher the better, but one tick every 10ms is
@@ -54,12 +53,14 @@ UInt32 archGetHiresTimer() {
 
 #else 
 
-static void (*timerCb)(void*) = NULL;
+static int (*timerCb)(void*) = NULL;
+static SDL_TimerID timerId = 0;
 static UInt32 timerFreq;
 static UInt32 lastTimeout;
 
-Uint32 timerCalback(Uint32 interval)
+static Uint32 timerCallbackAdapter(Uint32 interval, void* param)
 {
+    (void)param;
     //fprintf(stderr,"SdlTimer is executing timerCallBack\n");
     //fprintf(stderr,"SdlTimer is about to get currentTime \n");
     //fprintf(stderr,"SdlTimer is about to get currentTime %d\n",archGetSystemUpTime(timerFreq));
@@ -83,7 +84,7 @@ void* archCreateTimer(int period, int (*timerCallback)(void*))
     timerCb  = timerCallback;
 
     // Deprecated on sdl2 -- SDL_SetTimer(period, timerCalback);
-    SDL_TimerID my_timer_id =  SDL_AddTimer(period, timerCalback, NULL);
+    timerId = SDL_AddTimer(period, timerCallbackAdapter, NULL);
     //fprintf(stderr,"SDLTimer created a timer with id %d\n",my_timer_id);
     //fprintf(stderr,"SDLTimer will return timerCallback: %d\n",timerCallback);
 
@@ -99,7 +100,10 @@ void archTimerDestroy(void* timer)
 
     //DEPRECATED in sdl2 -- SDL_SetTimer(0, NULL);
     //SDL_TimerID my_timer_id =  SDL_AddTimer(0, NULL, NULL);
-    SDL_RemoveTimer(1);
+    if (timerId != 0) {
+        SDL_RemoveTimer(timerId);
+        timerId = 0;
+    }
     timerCb = NULL;
     //fprintf(stderr,"archTimerDestroy call ended\n");
 }

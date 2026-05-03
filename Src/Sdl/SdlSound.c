@@ -86,8 +86,9 @@ oldLen = length;
     sdlSound.readPtr = (sdlSound.readPtr + length) & sdlSound.bufferMask;
 }
 
-static Int32 soundWrite(SdlSound* dummy, Int16 *buffer, UInt32 count)
+static Int32 soundWrite(void* dummy, Int16 *buffer, UInt32 count)
 {
+    (void)dummy;
     UInt32 avail;
 
     if (!sdlSound.started) {

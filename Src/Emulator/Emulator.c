@@ -45,6 +45,9 @@
 #include "ArchInput.h"
 #include "ArchDialog.h"
 #include "ArchNotifications.h"
+#ifdef RPMC_FRONTLED
+#include "MsxBusPi.h"
+#endif
 #include <math.h>
 #include <string.h>
 
@@ -861,7 +864,7 @@ static int WaitForSync(int maxSpeed, int breakpointHit) {
 		status |= ledGetFdd2() << 4;
 		if (ledGetSlot1Busy())
 			status |= 1 << 5;
-		if (ledSetSlot2Busy())
+		if (ledGetSlot2Busy())
 			status |= 1 << 6;
 		frontled(status);
 		checktime = clock();
@@ -936,4 +939,3 @@ static int WaitForSync(int maxSpeed, int breakpointHit) {
 }
 
 #endif
-

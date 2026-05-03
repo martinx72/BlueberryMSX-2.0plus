@@ -201,6 +201,7 @@ void actionVideoSetContrast(int value);
 void actionVideoSetSaturation(int value);
 void actionVideoSetScanlines(int value);
 void actionVideoSetRfModulation(int value);
+void actionToggleVideoColorMode();
 void actionVideoSetColorMode(int value);
 void actionVideoSetFilter(int value);
 void actionVideoEnableMon1(int value);
@@ -237,4 +238,3 @@ void actionToggleVideoSetForce4x3ratio();
 void actionKeyPress(int keyCode, int pressed);
 
 #endif
-

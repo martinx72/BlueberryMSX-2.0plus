@@ -29,8 +29,14 @@
 #ifndef PI_INPUT_H
 #define PI_INPUT_H
 
+#include <SDL.h>
+#include "Properties.h"
+
+void keyboardInit(Properties *properties);
+void keyboardUpdate(SDL_KeyboardEvent *event);
+void joystickAxisUpdate(SDL_JoyAxisEvent *event);
+void joystickButtonUpdate(SDL_JoyButtonEvent *event);
 void piInputResetJoysticks();
 void piInputResetMSXDevices(int realMice, int realJoysticks);
 
 #endif // PI_INPUT_H
-

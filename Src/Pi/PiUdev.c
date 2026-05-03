@@ -36,8 +36,12 @@
 #include <scsi/scsi.h>
 #include <scsi/sg.h>
 #include <errno.h>
+#include <pthread.h>
 #include <sys/types.h>
 #include <sys/stat.h>
+#include <unistd.h>
+
+#include "Disk.h"
 #include <fcntl.h>
 
 #include "PiInput.h"
@@ -47,7 +51,7 @@ static int stopMonitor = 0;
 static struct udev *udev = NULL;
 static struct udev_monitor *mon;
 
-static void udevMon(void *arg);
+static void* udevMon(void *arg);
 
 static int connectedMice = 0;
 static int connectedJoysticks = 0;
@@ -256,7 +260,7 @@ unsigned char udev_format_unit(char devname[], int blocks, int block_size, int t
 	return ret;
 }
 
-static void udevMon(void *arg)
+static void* udevMon(void *arg)
 {
 	fprintf(stderr, "udev monitor starting\n");
 	
@@ -322,5 +326,5 @@ static void udevMon(void *arg)
 		usleep(1000*1000);
 	}
 	fprintf(stderr, "udev monitor exiting\n");
+	return NULL;
 }
-

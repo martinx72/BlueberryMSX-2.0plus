@@ -39,6 +39,14 @@ extern void ledSetSlot2Busy();
 extern void checkInt(void);
 };
 //#define FAKE_ROM
+static inline void pollIntMaybe()
+{
+    static unsigned int pollCount = 0;
+    if ((++pollCount & 0xff) == 0) {
+        checkInt();
+    }
+}
+
 #ifdef WIN32
 class CMSXBUS
 {
@@ -87,7 +95,6 @@ CMSXBUS::CMSXBUS(int mbSlot) :
 
 CMSXBUS::~CMSXBUS() {
 //	free(bin);
-	msxclose();
 }
 
 void CMSXBUS::timelog()
@@ -105,7 +112,7 @@ void CMSXBUS::timelog()
 
 int CMSXBUS::readMemory(UInt16 address)
 {
-	checkInt();
+	pollIntMaybe();
 	int byte = msxread(slot, address);
 	int value = byte;
 	static int time = 0;
@@ -150,7 +157,7 @@ int CMSXBUS::readMemory(UInt16 address)
 
 int CMSXBUS::writeMemory(UInt16 address, UInt8 value)
 {
-	checkInt();
+	pollIntMaybe();
 	msxwrite(slot, address, value);
 //	msxwrite(slot, address, value);
 	//if (slot == 1)
@@ -177,26 +184,39 @@ int CMSXBUS::writeIo(UInt16 port, UInt8 value)
 #endif
 
 static CMSXBUS* MSXBUSs[2] = { NULL, NULL };
+static int MSXBUSRefCount = 0;
 
 static void InitializeMSXBUSs()
 {
-    if (MSXBUSs[0] == NULL) {
+    if (MSXBUSRefCount == 0) {
         MSXBUSs[0] = new CMSXBUS(0);
 	printf("MSXBUSs[0]=%d\n", MSXBUSs[0]);
 	MSXBUSs[1] = new CMSXBUS(1);
 	printf("MSXBUSs[1]=%d\n", MSXBUSs[1]);
+        msxinit();
     }
-    msxinit();
+    MSXBUSRefCount++;
 }
 
 static void DeinitializeMSXBUSs()
 {
-    if (MSXBUSs[0]!= NULL or MSXBUSs[1]!= NULL) {
+    if (MSXBUSRefCount <= 0) {
+        return;
+    }
+
+    MSXBUSRefCount--;
+    if (MSXBUSRefCount > 0) {
+        return;
+    }
+
+    if (MSXBUSs[0] != NULL || MSXBUSs[1] != NULL) {
 #ifndef WIN32		
 		msxclose();
 #endif		
         delete MSXBUSs[0];
 	delete MSXBUSs[1];
+        MSXBUSs[0] = NULL;
+        MSXBUSs[1] = NULL;
     }
 }
 

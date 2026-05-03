@@ -2,94 +2,186 @@ BlueberryMSX 2.0 Plus
 ============
 ![blueberryMSX](http://i.imgur.com/Tnq9vSY.png "blueberry")
 
-**BlueberryMSX-2.0Plus** is an update from a port of [blueMSX](http://bluemsx.com/) to Raspberry Pi, originally distributed by [Meeso Kim](https://github.com/meesokim).
+**BlueberryMSX-2.0Plus** is a Raspberry Pi port of [blueMSX](http://bluemsx.com/), originally distributed by [Meeso Kim](https://github.com/meesokim) and later updated for Raspberry Pi 4/400 by [matheusjgsantos](https://github.com/matheusjgsantos/BlueberryMSX-2.0plus).
 
-I took the task to upgrade the whole project to run on the newest Raspberry Pi 4/400, removing all dependencies from the DispmanX library and upgrading the [SDL library from 1.2 to 2.0](https://wiki.libsdl.org/MigrationGuide). You can find the newest GPIO Slot board at [Retro Game Restore](https://retrogamerestore.com/store/rpi400msx/) store, which is the same I used to test this version.
+This tree is a further update maintained by:
 
-Notice that I have zero experience programming in C/C++, so this process took almost 6 months to result in a running program. Right now I think that I'm starting to grasp the concept of the whole thing :-)
+**MarTinX (martinx72@yahoo.com) / Retro Game Restore**
 
-As the previous version, the emulator runs from the command line with the [same arguments as the Windows/SDL versions](http://www.msxblue.com/manual/commandlineargs_c.htm0) and supports joysticks/joypads. Because it draws directly to framebuffer using the [Direct Render Management](https://www.kernel.org/doc/html/v4.15/gpu/introduction.html)/[Kernel Mode Settings](https://www.kernel.org/doc/html/v4.15/gpu/drm-kms.html) it does not need a windowing environment and can be run without X.
+The current work focuses on modern Raspberry Pi OS, SDL2-only video output, and direct userspace GPIO support for the Retro Game Restore MSX cartridge slot board on Raspberry Pi 5 / Pi 500 class hardware.
 
-Shortcuts:
-
-* Press **F12** to quit
-* Press **F11** to disable frame skipping
-* Press **F10**, **F9**, **F8** to set frame skipping to 1, 2, 3, respectively
-* Press **ALT+F10** to toggle scanline
-* Press **CTRL+F10** to toggle 4:3 forced for 16:9 or more resolution.
-* Press **F6** to soft reset
-* Press **F7** to take a screen shot.
-
-Current Status:
+Update Summary
 --------------
 
-Everything that depended on the [DispmanX](https://raspberry-projects.com/pi/programming-in-c/display/dispmanx-api/dispmanx-api-general) API and SDL version 1.2 was replaced, and there are lots of things that still needs to be fixed at this point but the emulator runs pretty well.
+Compared with the matheusjgsantos Raspberry Pi 4/400 version, this update cleans up several legacy paths and reworks the runtime around a simpler SDL2 + userspace GPIO design.
 
-How to install on a new SD card image:
---------
+Major changes:
 
- - Download and write the latest [RaspiOS Lite image](https://www.raspberrypi.org/software/operating-systems/) in a 2GB+ Sd Card. I'm using the `2021-05-07-raspios-buster-armhf-lite.img` image file to write these instructions
+* Replaced the hand-written DRM/GBM/EGL/GLES video path with a clean SDL2 renderer backend.
+  * The emulator now talks only to SDL2 for video.
+  * SDL2 chooses the actual platform backend, such as `kmsdrm` on a tty or `x11`/`wayland` under a desktop session.
+  * Direct `drmSetMaster`, `drmModeSetCrtc`, GBM surface handling, EGL context creation, and GLES shader rendering were removed from the main video path.
 
- - Boot the RPI4/400 with the SD card then configure the internet connection (wireless or wired, your choice)
+* Removed legacy display dependencies from the build.
+  * `libdrm`, `libgbm`, `libEGL`, and `GLESv2` are no longer linked by the main binary.
+  * Old direct-DRM test/backup files were removed.
+  * `bluemsx.sh` no longer exports EGL/KMSDRM/GLES-specific SDL variables.
 
- - Update apt packages:
+* Reworked MSX cartridge GPIO access for Raspberry Pi 5 / RP1.
+  * Uses RP1 GPIO through `/dev/gpiomem0`.
+  * Keeps GPIO mapped and owned for the emulator lifetime instead of repeated open/close operations.
+  * Adds RP1 GPCLK0 setup for GPIO20 at approximately 3.579545 MHz when permission is available.
+  * Cleans up GPIO and front-panel LED state on emulator exit.
 
- `$ sudo apt update && sudo apt upgrade -y`
+* Improved physical cartridge performance.
+  * Removed heavy per-access overhead from the MSXBUS path.
+  * Reduced interrupt polling cost.
+  * Added a conservative MSXBUS ROM cache, enabled by default.
+  * Cache fills small 64-byte lines and avoids common mapper/SCC control windows so physical cartridges with bank switching or side-effect registers are less likely to break.
+  * To disable cache for testing:
+    ```
+    MSXBUS_CACHE_DISABLE=1 ./bluemsx.sh
+    ```
 
- - Install git and required libraries: SDL2, GLES, EGL, KMS/DRM and GBM:
+* Fixed shortcut handling.
+  * SDL2 modifier values are no longer truncated.
+  * `Alt+F10` and `Ctrl+F10` work correctly.
+  * README shortcut behavior now takes priority over older conflicting shortcut profile entries.
+  * Fixed a zero-length `diskChange` shortcut array that could corrupt neighboring shortcut fields.
 
-  `$ sudo apt install -y git libsdl2-2.0-0 libdrm2 libgbm1 libgles2 libegl1 libgl1-mesa-dri`
+* Fixed screenshot capture.
+  * PNG headers now use fixed-width 32-bit fields, fixing broken PNG files on 64-bit systems.
+  * Screenshot dimensions are now initialized safely.
 
- - Clone the WiringPi repo for GPIO support:
+* Improved scanline rendering.
+  * Scanlines are drawn after SDL2 scales the frame, instead of darkening source lines before scaling.
+  * This avoids turning one 240p source line into a thick dark band on 720p/1080p output.
 
-  `git clone https://github.com/WiringPi/WiringPi.git`
+* Fixed front LED and slot activity behavior.
+  * Enabled the front LED update path.
+  * Fixed slot 2 busy LED bookkeeping.
+  * Avoided GPIO conflicts with the older Pi GPIO LED-shift path.
 
- - Build WiringPi libs, which will be installed at /usr/local/lib/:
-  ```
-  $ cd WiringPi
-  $ ./build
-  ```
+* Removed old bundled BCM2835 library trees and dependencies.
+  * WiringPi/BCM2835 are no longer required for the current main path.
 
- - Make sure you have the parameters below configured at the [all] section of the /boot/config.txt file:
- ```
-  [all]
-  dtparam=audio=on
-  dtoverlay=vc4-fkms-v3d
-  max_framebuffers=2
- ```
- - Reboot the RaspberryPi if you made any changes in the config.txt file
+Current Status
+--------------
 
- - Clone the BlueberryMSX-2.0plus repo
+The emulator runs from the command line with the same argument style as other blueMSX builds and currently targets the Retro Game Restore GPIO MSX cartridge slot board on Raspberry Pi 5 / Pi 500 class RP1 hardware.
 
- `$ git clone https://github.com/matheusjgsantos/BlueberryMSX-2.0plus.git`
+The matheusjgsantos version targeted Raspberry Pi 4/400. This update does **not** currently focus on Pi 4 / CM4 / Pi 400 compatibility; that support can be added back later with a separate BCM GPIO backend after the Pi 5/RP1 path is fully settled.
 
- - Finally run the BlueberryMSX with GPIO slot support:
- ```
-  $ cd ~/BlueberryMSX-2.0plus
-  $ ./bluemsx.sh
- ```
+Video is SDL2-only. The same binary can render through SDL2's `kmsdrm` backend on a tty or through desktop backends such as `x11`/`wayland`, depending on the runtime environment.
 
-How to build from source:
------------
+Shortcuts
+---------
 
-- Install the following development libs:
-`sudo apt install -y libsdl2-dev libdrm-dev libgbm-dev autoconf`
-- Configure and build BCM2835 support lib:
-   `cd bcm2835-1.68`
-   `./configure`
-   `make && sudo make install`
-- Running `make` from `~/BlueberryMSX-2.0plus` should do the trick.  
-- All source files are available at the `~/BlueberryMSX-2.0plus/Src`, but documentation is still incomplete
+* Press **F12** to quit.
+* Press **F11** to disable frame skipping.
+* Press **F10**, **F9**, **F8** to set frame skipping to 1, 2, 3, respectively.
+* Press **Alt+F10** to toggle scanlines.
+* Press **Ctrl+F10** to toggle forced 4:3 aspect ratio.
+* Press **F6** to soft reset.
+* Press **F7** to take a screenshot.
 
-Known issues:
+Runtime Notes
+-------------
+
+Run the emulator with:
+
+```
+./bluemsx.sh
+```
+
+The launcher starts the emulator with both cartridge slots mapped to `msxbus`:
+
+```
+./bluemsx-pi /romtype1 msxbus /romtype2 msxbus
+```
+
+MSXBUS cache is enabled by default. To test without cache:
+
+```
+MSXBUS_CACHE_DISABLE=1 ./bluemsx.sh
+```
+
+GPIO20 GPCLK setup may require permission to access `/dev/mem`. If the emulator cannot set the clock, it prints a warning and continues. Depending on board configuration, cartridges may still work if the clock is already supplied externally or configured by the system.
+
+How to Install on a New SD Card Image
+-------------------------------------
+
+Install Raspberry Pi OS Lite or Desktop, boot the Raspberry Pi, and configure networking.
+
+Update packages:
+
+```
+sudo apt update
+sudo apt upgrade -y
+```
+
+Install runtime dependencies:
+
+```
+sudo apt install -y git libsdl2-2.0-0
+```
+
+Make sure audio is enabled in `/boot/config.txt`:
+
+```
+[all]
+dtparam=audio=on
+```
+
+Clone and run:
+
+```
+git clone https://github.com/martinx72/BlueberryMSX-2.0plus.git
+cd BlueberryMSX-2.0plus
+./bluemsx.sh
+```
+
+How to Build From Source
+------------------------
+
+Install development dependencies:
+
+```
+sudo apt install -y libsdl2-dev autoconf linux-libc-dev
+```
+
+Build:
+
+```
+make
+```
+
+The main binary is:
+
+```
+./bluemsx-pi
+```
+
+Clean build:
+
+```
+make clean
+make
+```
+
+Known Issues / Future Work
+--------------------------
+
+* Pi 4 / CM4 / Pi 400 support should be revisited later with a separate BCM GPIO backend.
+* GPIO20 clock setup is currently handled in userspace and may need a cleaner device-tree or system-level configuration.
+* Keyboard mapping is improved enough for current testing, but the SDL2 input path still carries legacy blueMSX/Raspberry Pi assumptions.
+* More physical cartridges should be tested, especially special mappers, SCC cartridges, and cartridges with unusual side effects.
+* The conservative MSXBUS cache is intentionally cautious. It can be tuned further after testing more cartridges.
+
+Credits
 -------
- - Keyboard mapping code is **garbage** because SDL2.0 introduced ***very long values*** for the key ids causing [segmentation faults](https://stackoverflow.com/questions/30815857/sdl-keycodes-are-too-big-for-storage) just by looking at it. Need complete rework
- - Emulator only works on HDMI0, I need to add logic to make DRM "discover" which HDMI port is in use and enable it. Zero idea how to do this
- - Sometimes the emulator gets upset and decides to disable sound. Check bluemsx.ini for `sound.masterEnable=yes` entry and fix it if changed to `no`
- - Improvements, improvements and more improvements
 
-Resolved issues:
--------
- - Screen resolution code is odd, opens a 800x600 screen even when the desired configuration is 640x480. Need to figure out what is happening - **FIXED**
- - RPMC power led
- - Slot 2 is now working, but I need to test what happens with 2 cartridges inserted
+* blueMSX project: original emulator core.
+* Meeso Kim: original Raspberry Pi / MSX slot work.
+* matheusjgsantos: Raspberry Pi 4/400 BlueberryMSX-2.0plus update and SDL2 migration base.
+* MarTinX (martinx72@yahoo.com) / Retro Game Restore: current SDL2-only, Raspberry Pi 5/RP1, MSXBUS GPIO/cache, shortcut, screenshot, LED, and cleanup updates.

@@ -126,7 +126,7 @@ int ledGetCas() {
     return ledCas;
 }
 
-int ledSetSlot1Busy() {
+void ledSetSlot1Busy() {
     slot1access = clock();
 }
 
@@ -136,8 +136,8 @@ int ledGetSlot1Busy() {
     return 0;
 }
 
-int ledSetSlot2Busy() {
-    slot1access = clock();
+void ledSetSlot2Busy() {
+    slot2access = clock();
 }
 
 int ledGetSlot2Busy() {
@@ -145,4 +145,3 @@ int ledGetSlot2Busy() {
         return 1;
     return 0;
 }
-

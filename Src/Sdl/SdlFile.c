@@ -66,6 +66,8 @@ int archFileDelete(const char* fileName)
 
 #else
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -137,4 +139,3 @@ char* archFilenameGetOpenDiskZip(Properties* properties, int drive, const char* 
 }
 char* archFilenameGetOpenCasZip(Properties* properties, const char* fname, const char* fileList, int count, int* autostart) { return NULL; }
 char* archFilenameGetOpenAnyZip(Properties* properties, const char* fname, const char* fileList, int count, int* autostart, int* romType) { return NULL; }
-
